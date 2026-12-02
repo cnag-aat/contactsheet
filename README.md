@@ -107,6 +107,11 @@ Useful options:
 - `--genome-bins` / `--genome-resolutions`: the whole-genome zoom levels.
 - `--chrom-max-bins`: per-chromosome resolution.
 - `--size`, `--dpi`, `--fontsize`, `--title`, `--no-scale`, `--no-chrom-plots`, `--raw`.
+- `--keep-mad-filter`: use the stored balancing weights for whole-genome maps. By
+  default, any bins those weights leave out are re-balanced for the figure
+  without cooler's MAD filter. At coarse resolutions that filter leaves out
+  repeat-rich blocks of normal coverage, which show as blank crosses. The
+  `.mcool` itself is not changed.
 
 See `contactsheet-plot --help` for the full list.
 
