@@ -28,7 +28,7 @@
 #   LABEL_MIN   size fallback: label seqs >= this many bp, used only if no
 #               sequence is named like a chromosome (CHR_/Chr_/chr_/SUPER_)  [1000000]
 #   PLOT_OPTS   extra options for contactsheet-plot                 [""]
-#               e.g. PLOT_OPTS="--chroms-only --cmap fall --label-style combined"
+#               e.g. PLOT_OPTS="--chroms-only --cmap juicebox --label-style combined"
 #   PRETEXT_SORT  PretextMap --sortby: nosort|length|name           [nosort]
 #   THREADS     threads                         [SLURM_CPUS_PER_TASK, else nproc]
 #   KEEP_TMP    1 = keep the uncompressed reference and chromap index  [0]

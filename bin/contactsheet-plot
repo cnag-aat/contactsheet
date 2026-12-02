@@ -39,7 +39,7 @@ def rgb_cmap(name, colours):
     return LinearSegmentedColormap.from_list(name, [tuple(c / 255 for c in rgb) for rgb in colours])
 
 
-# Juicebox-like white -> red (default)
+# Juicebox-like white -> red
 JUICEBOX = LinearSegmentedColormap.from_list("juicebox", ["#ffffff", "#ff0000"])
 # cooltools "fall": white -> pale yellow -> orange -> red -> black (YlOrRd-based);
 # the look of HiGlass-style maps in genome notes
@@ -77,9 +77,9 @@ def parse_args():
                    help="no Mbp scale along the bottom of whole-genome maps")
     p.add_argument("--raw", action="store_true",
                    help="plot raw counts instead of balanced (ICE) values")
-    p.add_argument("--cmap", default="juicebox",
+    p.add_argument("--cmap", default="fall",
                    help="juicebox, fall (cooltools), higlass, or any matplotlib colormap "
-                        "name [juicebox]")
+                        "name [fall]")
     p.add_argument("--label-style", default="split",
                    choices=["split", "combined", "number", "accession"],
                    help="split: chromosome number on top, accession on the left; "
