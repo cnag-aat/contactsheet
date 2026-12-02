@@ -33,7 +33,7 @@ assembly.fa.gz + Hi-C reads
 - **Several zoom levels.** Whole-genome maps at about 1000, 2500 and 4000 bins
   across, plus one map per chromosome. Output is 600 dpi PNG plus vector PDF
   (with a rasterised matrix).
-- **Colour schemes.** `juicebox` (default), `fall` (cooltools) and `higlass`.
+- **Colour schemes.** `fall` (cooltools; default), `higlass` and `juicebox`.
 - **Resumable.** Re-running skips mapping if the pairs file already exists.
 
 ## Install
@@ -73,7 +73,7 @@ on to the job. The wrapper only sets resources, so copy it and adjust the
 ```bash
 conda activate contactsheet
 sbatch contactsheet.sbatch ASSEMBLY.fa.gz HIC_READ_DIR [OUTDIR]
-sbatch --export=ALL,PLOT_OPTS="--cmap fall" contactsheet.sbatch ASSEMBLY.fa.gz HIC_READ_DIR
+sbatch --export=ALL,PLOT_OPTS="--cmap juicebox" contactsheet.sbatch ASSEMBLY.fa.gz HIC_READ_DIR
 ```
 
 ### Pipeline options (environment variables)
@@ -95,13 +95,13 @@ sbatch --export=ALL,PLOT_OPTS="--cmap fall" contactsheet.sbatch ASSEMBLY.fa.gz H
 remapping:
 
 ```bash
-contactsheet-plot hic_maps/asm.mcool -o figs --chroms-only --cmap fall --formats pdf
+contactsheet-plot hic_maps/asm.mcool -o figs --chroms-only --formats pdf
 ```
 
 Useful options:
 
 - `--label-style split|combined|number|accession`. `combined` gives `1 (OZ212012.1)`.
-- `--cmap juicebox|fall|higlass`.
+- `--cmap fall|higlass|juicebox` (default `fall`).
 - `--vmin-pct` / `--vmax-pct`: the colour-scale range as percentiles of non-zero
   pixels. The defaults are 5 (juicebox) or 50 (fall/higlass), and 99.5.
 - `--genome-bins` / `--genome-resolutions`: the whole-genome zoom levels.
