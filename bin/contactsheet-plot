@@ -77,6 +77,11 @@ def parse_args():
                    help="no Mbp scale along the bottom of whole-genome maps")
     p.add_argument("--raw", action="store_true",
                    help="plot raw counts instead of balanced (ICE) values")
+    p.add_argument("--keep-mad-filter", action="store_true",
+                   help="whole-genome maps: use the stored balancing weights as they are. By "
+                        "default, if they mask bins, the map's resolution is re-balanced in "
+                        "memory without cooler's MAD filter (--mad-max 0), which at coarse "
+                        "resolutions masks bins of normal coverage and leaves blank crosses")
     p.add_argument("--cmap", default="fall",
                    help="juicebox, fall (cooltools), higlass, or any matplotlib colormap "
                         "name [fall]")
@@ -154,6 +159,31 @@ def use_balance(clr, raw):
         return True
     print(f"  [warn] {clr.uri}: no balancing weights, plotting raw counts", file=sys.stderr)
     return False
+
+
+def genome_weights(clr, keep_mad_filter):
+    """Balancing weights for a whole-genome map.
+
+    cooler balance drops bins whose marginal is > mad_max (5) MADs from the median.
+    At coarse resolutions marginals are so uniform that this drops large repeat-rich
+    blocks of near-median coverage, which plot as blank crosses. Re-balance without
+    that filter (keeping min_nnz / ignore_diags as stored); the .mcool is not changed.
+    """
+    w = clr.bins()["weight"][:].values
+    nmask = int(np.isnan(w).sum())
+    if keep_mad_filter or nmask == 0:
+        return w
+    attrs = dict(clr.open("r")["bins/weight"].attrs)
+    w2, stats = cooler.balance_cooler(
+        clr, mad_max=0,
+        min_nnz=int(attrs.get("min_nnz", 10)), min_count=int(attrs.get("min_count", 0)),
+        ignore_diags=int(attrs.get("ignore_diags", 2)),
+        cis_only=bool(attrs.get("cis_only", False)), max_iters=500, store=False)
+    if not stats.get("converged", True):
+        print("  [warn] re-balancing did not converge; using the stored weights", file=sys.stderr)
+        return w
+    print(f"  re-balanced without the MAD filter: masked bins {nmask} -> {int(np.isnan(w2).sum())}")
+    return w2
 
 
 def colour_limits(mat, vmin_pct, vmax_pct):
@@ -258,7 +288,10 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
         newidx = np.full(clr.info["nbins"], -1, dtype=np.int64)
         newidx[sel] = np.arange(sel.size)
 
-        coo = clr.matrix(balance=balance, sparse=True)[:].tocoo()
+        coo = clr.matrix(balance=False, sparse=True)[:].tocoo()
+        if balance:
+            w = genome_weights(clr, args.keep_mad_filter)
+            coo.data = coo.data * w[coo.row] * w[coo.col]
         r, c = newidx[coo.row], newidx[coo.col]
         ok = (r >= 0) & (c >= 0) & np.isfinite(coo.data)
         mat = np.zeros((sel.size, sel.size), dtype=np.float32)
