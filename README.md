@@ -106,11 +106,12 @@ Useful options:
   pixels. The defaults are 5 (juicebox) or 50 (fall/higlass), and 99.5.
 - `--genome-bins` / `--genome-resolutions`: the whole-genome zoom levels.
 - `--chrom-max-bins`: per-chromosome resolution.
-- `--fontsize max`: for figures that will be shrunk into a multi-panel figure.
-  Whole-genome maps get the largest chromosome labels that don't crowd each
-  other, and the scale, axis name, colour bar and caption are enlarged to
-  match. Chromosome numbers on small chromosomes may shift slightly, but each
-  stays over its own chromosome. `--fontsize N` sets a fixed size in points.
+- `--fontsize max|auto|N` (default `max`). With `max`, whole-genome maps get the
+  largest chromosome labels that don't crowd each other, and the scale, axis
+  name, colour bar and caption are enlarged to match, so the figure stays
+  readable when shrunk into a multi-panel figure. Chromosome numbers on small
+  chromosomes may shift slightly, but each stays over its own chromosome.
+  `auto` gives the older, smaller text; `N` sets a fixed label size in points.
 - `--size`, `--dpi`, `--title`, `--no-scale`, `--no-chrom-plots`, `--raw`.
 - `--keep-mad-filter`: use the stored balancing weights as they are. By default,
   if those weights leave out bins, the figures are re-balanced in memory without

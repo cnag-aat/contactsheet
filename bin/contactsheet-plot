@@ -100,12 +100,12 @@ def parse_args():
     p.add_argument("--size", type=float, default=10.0, help="figure width/height in inches [10]")
     p.add_argument("--dpi", type=int, default=600, help="raster resolution [600]")
     p.add_argument("--formats", default="png,pdf", help="output formats, comma-sep [png,pdf]")
-    p.add_argument("--fontsize", default=None,
-                   help="whole-genome label font size in points, or 'max': the largest size at "
-                        "which neighbouring chromosome labels don't crowd each other, with the "
-                        "scale, colour bar and caption enlarged to match (for figures that will "
-                        "be shrunk into a multi-panel figure). Default: scaled to the number of "
-                        "chromosomes, at most 9")
+    p.add_argument("--fontsize", default="max",
+                   help="whole-genome map text size: 'max' = the largest chromosome labels "
+                        "that don't crowd each other, with the scale, colour bar and caption "
+                        "enlarged to match (readable when shrunk into a multi-panel figure); "
+                        "'auto' = smaller labels scaled to the number of chromosomes (at most "
+                        "9 pt) with 7-8 pt other text; or a fixed label size in points [max]")
     p.add_argument("--chrom-regex", default=CHROM_RE.pattern,
                    help="regex identifying chromosome names; group 1 = label, optional "
                         "group 2 = accession shown in parentheses [%(default)s]")
@@ -492,7 +492,7 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
                 fs_top, top_pos = fit_top_labels(ax, total, mids, half, top, fs_top, fs, args.size)
             aux = max(fs_top, fs)  # scale, axis name, colour bar and caption: not crowded
             print(f"  label font size: top {fs_top:.1f} pt, left {fs:.1f} pt (other text {aux:.1f} pt)")
-        elif args.fontsize:
+        elif str(args.fontsize).lower() != "auto":
             fs_top = fs = float(args.fontsize)
             aux = None
         else:
