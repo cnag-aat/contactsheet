@@ -107,9 +107,10 @@ Useful options:
 - `--genome-bins` / `--genome-resolutions`: the whole-genome zoom levels.
 - `--chrom-max-bins`: per-chromosome resolution.
 - `--size`, `--dpi`, `--fontsize`, `--title`, `--no-scale`, `--no-chrom-plots`, `--raw`.
-- `--keep-mad-filter`: use the stored balancing weights for whole-genome maps. By
-  default, any bins those weights leave out are re-balanced for the figure
-  without cooler's MAD filter. At coarse resolutions that filter leaves out
+- `--keep-mad-filter`: use the stored balancing weights as they are. By default,
+  if those weights leave out bins, the figures are re-balanced in memory without
+  cooler's MAD filter: whole-genome maps from the whole genome, per-chromosome
+  maps from each chromosome's own contacts. The MAD filter leaves out
   repeat-rich blocks of normal coverage, which show as blank crosses. The
   `.mcool` itself is not changed.
 

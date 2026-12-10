@@ -78,10 +78,11 @@ def parse_args():
     p.add_argument("--raw", action="store_true",
                    help="plot raw counts instead of balanced (ICE) values")
     p.add_argument("--keep-mad-filter", action="store_true",
-                   help="whole-genome maps: use the stored balancing weights as they are. By "
-                        "default, if they mask bins, the map's resolution is re-balanced in "
-                        "memory without cooler's MAD filter (--mad-max 0), which at coarse "
-                        "resolutions masks bins of normal coverage and leaves blank crosses")
+                   help="use the stored balancing weights as they are. By default, if they "
+                        "mask bins, whole-genome maps are re-balanced in memory without "
+                        "cooler's MAD filter (--mad-max 0), and per-chromosome maps with "
+                        "their own cis contacts; the MAD filter masks bins of normal coverage "
+                        "in repeat-rich regions, which show as blank crosses")
     p.add_argument("--cmap", default="fall",
                    help="juicebox, fall (cooltools), higlass, or any matplotlib colormap "
                         "name [fall]")
@@ -184,6 +185,54 @@ def genome_weights(clr, keep_mad_filter):
         return w
     print(f"  re-balanced without the MAD filter: masked bins {nmask} -> {int(np.isnan(w2).sum())}")
     return w2
+
+
+def chrom_weights(clr, ch, raw, keep_mad_filter):
+    """Balancing weights for one chromosome map (raw: its dense raw cis matrix).
+
+    If the stored weights mask bins (see genome_weights), re-balance this chromosome's
+    cis matrix in memory by ICE without the MAD filter -- the standard normalisation
+    for a single-chromosome map, and fast at <= --chrom-max-bins bins. Bins with fewer
+    than min_nnz non-zero cis pixels stay masked. The new weights are scaled to match
+    the stored ones, so colour-bar values stay comparable between chromosomes.
+    """
+    w = clr.bins().fetch(ch)["weight"].values
+    nmask = int(np.isnan(w).sum())
+    if keep_mad_filter or nmask == 0:
+        return w
+    attrs = dict(clr.open("r")["bins/weight"].attrs)
+    ignore_diags = int(attrs.get("ignore_diags", 2))
+    min_nnz = int(attrs.get("min_nnz", 10))
+    A = np.asarray(raw, dtype=np.float64).copy()
+    A[~np.isfinite(A)] = 0
+    n = A.shape[0]
+    for d in range(ignore_diags):
+        idx = np.arange(n - d)
+        A[idx, idx + d] = 0
+        A[idx + d, idx] = 0
+    keep = (A > 0).sum(axis=1) >= min_nnz
+    A[~keep, :] = 0
+    A[:, ~keep] = 0
+    b = keep.astype(np.float64)
+    for _ in range(1000):
+        marg = b * (A @ b)
+        m = marg[keep].mean() if keep.any() else 0
+        if m == 0:
+            break
+        marg /= m
+        if marg[keep].var() < 1e-5:
+            break
+        b[keep] /= marg[keep]
+    else:
+        print(f"  [warn] {ch}: re-balancing did not converge; using the stored weights",
+              file=sys.stderr)
+        return w
+    b[~keep] = np.nan
+    both = np.isfinite(w) & np.isfinite(b) & (b > 0)
+    if both.any():
+        b *= np.median(w[both] / b[both])
+    print(f"  re-balanced {ch} (cis, no MAD filter): masked bins {nmask} -> {int(np.isnan(b).sum())}")
+    return b
 
 
 def colour_limits(mat, vmin_pct, vmax_pct):
@@ -379,7 +428,11 @@ def chrom_maps(args, resolutions, formats, cmap, chrom_labels):
         res = pick_resolution(resolutions, [L], args.chrom_max_bins)
         clr = open_cooler(args.mcool, res)
         balance = use_balance(clr, args.raw)
-        mat = clr.matrix(balance=balance).fetch(ch).astype(np.float32)
+        mat = clr.matrix(balance=False).fetch(ch).astype(np.float64)
+        if balance:
+            w = chrom_weights(clr, ch, mat, args.keep_mad_filter)
+            mat = mat * w[:, None] * w[None, :]
+        mat = mat.astype(np.float32)
         mat[~np.isfinite(mat)] = 0
         vmin, vmax = colour_limits(mat, args.vmin_pct, args.vmax_pct)
         mb = L / 1e6
