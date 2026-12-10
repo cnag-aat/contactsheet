@@ -100,8 +100,12 @@ def parse_args():
     p.add_argument("--size", type=float, default=10.0, help="figure width/height in inches [10]")
     p.add_argument("--dpi", type=int, default=600, help="raster resolution [600]")
     p.add_argument("--formats", default="png,pdf", help="output formats, comma-sep [png,pdf]")
-    p.add_argument("--fontsize", type=float, default=None,
-                   help="label font size (default: scaled to the number of chromosomes)")
+    p.add_argument("--fontsize", default="max",
+                   help="whole-genome map text size: 'max' = the largest chromosome labels "
+                        "that don't crowd each other, with the scale, colour bar and caption "
+                        "enlarged to match (readable when shrunk into a multi-panel figure); "
+                        "'auto' = smaller labels scaled to the number of chromosomes (at most "
+                        "9 pt) with 7-8 pt other text; or a fixed label size in points [max]")
     p.add_argument("--chrom-regex", default=CHROM_RE.pattern,
                    help="regex identifying chromosome names; group 1 = label, optional "
                         "group 2 = accession shown in parentheses [%(default)s]")
@@ -233,6 +237,93 @@ def chrom_weights(clr, ch, raw, keep_mad_filter):
         b *= np.median(w[both] / b[both])
     print(f"  re-balanced {ch} (cis, no MAD filter): masked bins {nmask} -> {int(np.isnan(b).sum())}")
     return b
+
+
+def max_label_fontsize(ax, total, mids, top, left, rotate_top, size):
+    """Largest font size (pt) at which neighbouring chromosome labels keep a gap.
+
+    Text extents scale linearly with font size, so measure each label at 1 pt and
+    solve (a_i + a_j) / 2 * f + gap * f <= distance between label centres.
+    """
+    from matplotlib.textpath import TextPath
+    from matplotlib.font_manager import FontProperties
+
+    ax.apply_aspect()
+    pos = ax.get_position()
+    fig_pt = size * 72
+    span_x, span_y = pos.width * fig_pt, pos.height * fig_pt   # axes size in points
+    prop = FontProperties()
+
+    def extent(t):
+        e = TextPath((0, 0), t, size=1, prop=prop).get_extents()
+        return e.width, 0.75 if e.height == 0 else max(e.height, 0.75)
+
+    gap = 0.35  # minimum gap between neighbours, in ems
+    cap = size * 72 * 0.035  # ~25 pt on a 10-inch figure
+    out = []
+    for labels, span, horizontal_along in ((top, span_x, not rotate_top), (left, span_y, False)):
+        pts = [m / total * span for m in mids]
+        # along the axis a label takes its width (if it runs along it) or its height
+        a = [extent(t)[0] if horizontal_along else extent(t)[1] for t in labels]
+        caps = [cap] + [(pts[i + 1] - pts[i]) / ((a[i] + a[i + 1]) / 2 + gap)
+                        for i in range(len(pts) - 1)]
+        out.append(max(3.0, min(caps)))
+    return tuple(out)  # (top, left)
+
+
+def spread_labels(centres, halfspans, widths, gap):
+    """Nudge ordered labels apart so neighbours keep a gap, moving them as little as
+    possible (least squares, by pool-adjacent-violators). Returns the new centres,
+    or None if a label would leave its own chromosome (|shift| > half its span)."""
+    n = len(centres)
+    if n < 2:
+        return list(centres)
+    need = [0.0]
+    for i in range(1, n):
+        need.append(need[-1] + (widths[i - 1] + widths[i]) / 2 + gap)
+    y = [c - d for c, d in zip(centres, need)]
+    blocks = []  # [mean, count]
+    for v in y:
+        blocks.append([v, 1])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            m2, n2 = blocks.pop()
+            m1, n1 = blocks.pop()
+            blocks.append([(m1 * n1 + m2 * n2) / (n1 + n2), n1 + n2])
+    z = [m for m, k in blocks for _ in range(k)]
+    x = [zi + d for zi, d in zip(z, need)]
+    if any(abs(xi - c) > h for xi, c, h in zip(x, centres, halfspans)):
+        return None
+    return x
+
+
+def fit_top_labels(ax, total, mids, halfspans, top, start, stop, size):
+    """Largest top-label size in [start, stop] (pt) for which spread_labels succeeds;
+    returns (size, label positions in data units)."""
+    from matplotlib.textpath import TextPath
+    from matplotlib.font_manager import FontProperties
+    ax.apply_aspect()
+    span = ax.get_position().width * size * 72  # axes width in points
+    k = span / total                            # points per bp
+    w1 = [TextPath((0, 0), t, size=1, prop=FontProperties()).get_extents().width for t in top]
+    c = [m * k for m in mids]
+    h = [hs * k for hs in halfspans]
+
+    def place(f):
+        x = spread_labels(c, h, [w * f for w in w1], 0.35 * f)
+        return None if x is None else [xi / k for xi in x]
+
+    best, pos = start, list(mids)
+    lo, hi = start, stop
+    if place(hi) is not None:
+        return hi, place(hi)
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        x = place(mid)
+        if x is None:
+            hi = mid
+        else:
+            lo, best, pos = mid, mid, x
+    return best, pos
 
 
 def colour_limits(mat, vmin_pct, vmax_pct):
@@ -387,11 +478,28 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
         mids = [starts[ch] + int(chromsizes[ch]) / 2 for ch in labelled]
         top, left = zip(*[axis_labels(chrom_labels[ch], args.label_style)
                           for ch in labelled]) if labelled else ((), ())
-        fs = args.fontsize or max(3.0, min(9.0, 0.8 * args.size * 72 / max(1, len(labelled)) / 1.6))
-        ax.set_xticks(mids)
-        # short labels (chromosome numbers) read best horizontal
-        ax.set_xticklabels(top, rotation=0 if max(map(len, top), default=0) <= 3 else 90,
-                           fontsize=fs)
+        rotate_top = max(map(len, top), default=0) > 3  # short labels read best horizontal
+        fit = str(args.fontsize).lower() == "max"
+        top_pos = mids
+        if fit:
+            ax.set_xlim(0, total)
+            ax.set_ylim(total, 0)
+            fs_top, fs = max_label_fontsize(ax, total, mids, top, left, rotate_top, args.size)
+            if not rotate_top and fs_top < fs:
+                # let crowded top labels (small chromosomes) shift apart, each staying
+                # over its own chromosome, so they can match the left labels' size
+                half = [int(chromsizes[ch]) / 2 for ch in labelled]
+                fs_top, top_pos = fit_top_labels(ax, total, mids, half, top, fs_top, fs, args.size)
+            aux = max(fs_top, fs)  # scale, axis name, colour bar and caption: not crowded
+            print(f"  label font size: top {fs_top:.1f} pt, left {fs:.1f} pt (other text {aux:.1f} pt)")
+        elif str(args.fontsize).lower() != "auto":
+            fs_top = fs = float(args.fontsize)
+            aux = None
+        else:
+            fs_top = fs = max(3.0, min(9.0, 0.8 * args.size * 72 / max(1, len(labelled)) / 1.6))
+            aux = None
+        ax.set_xticks(top_pos)
+        ax.set_xticklabels(top, rotation=90 if rotate_top else 0, fontsize=fs_top)
         ax.set_yticks(mids)
         ax.set_yticklabels(left, fontsize=fs)
         ax.xaxis.tick_top()
@@ -406,13 +514,22 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
             # genome-coordinate scale along the bottom, in Mbp
             sec = ax.secondary_xaxis("bottom", functions=(lambda x: x / 1e6, lambda x: x * 1e6))
             sec.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=8, steps=[1, 2, 2.5, 5, 10]))
-            sec.tick_params(labelsize=7, length=3, width=0.5, pad=1.5)
-            sec.set_xlabel("Mbp", fontsize=8, labelpad=2)
+            sec.tick_params(labelsize=aux or 7, length=3, width=0.5, pad=1.5)
+            sec.set_xlabel("Mbp", fontsize=aux or 8, labelpad=2)
             sec.spines["bottom"].set_linewidth(0.6)
-            caption_pad = 30
+            caption_pad = 30 if aux is None else 8 + 2.6 * aux
+        if aux is not None:
+            # taller, wider colour bar for the larger text; label powers of ten only,
+            # as in-between labels (4x10^-3 ...) would crowd at this size
+            cax = fig.axes[1]
+            p = ax.get_position()
+            cax.set_position([p.x1 + 0.015, p.y0, 0.022, 0.4 * p.height])
+            cax.tick_params(labelsize=aux)
+            cax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+            cax.yaxis.label.set_size(aux)
         ax.annotate(f"{title}  —  {fmt_res(res)} bins", xy=(0, 0), xycoords="axes fraction",
                     xytext=(0, -caption_pad), textcoords="offset points",
-                    fontsize=8, va="top", ha="left", annotation_clip=False)
+                    fontsize=aux or 8, va="top", ha="left", annotation_clip=False)
 
         save(fig, os.path.join(args.outdir, f"{args.prefix}.genome.{fmt_res(res)}"),
              formats, args.dpi)
