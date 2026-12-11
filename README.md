@@ -107,11 +107,16 @@ Useful options:
 - `--genome-bins` / `--genome-resolutions`: the whole-genome zoom levels.
 - `--chrom-max-bins`: per-chromosome resolution.
 - `--fontsize max|auto|N` (default `max`). With `max`, whole-genome maps get the
-  largest chromosome labels that don't crowd each other, and the scale, axis
-  name, colour bar and caption are enlarged to match, so the figure stays
-  readable when shrunk into a multi-panel figure. Chromosome numbers on small
-  chromosomes may shift slightly, but each stays over its own chromosome.
-  `auto` gives the older, smaller text; `N` sets a fixed label size in points.
+  largest chromosome labels that fit inside their own chromosome, and the scale,
+  axis name, colour bar and caption are enlarged too, so the figure stays
+  readable when shrunk into a multi-panel figure. `auto` gives smaller text;
+  `N` sets a fixed label size in points.
+- Labels that don't fit inside their chromosome become **callouts**: placed in an
+  outer row (top) or column (left) and joined to the chromosome by a leader line.
+  With `max`, only microchromosomes (under 10% of the largest chromosome) and the
+  smallest 15% of the others may become callouts; every other label sets the size.
+- Unplaced sequences (each run of sequences not named as chromosomes) are
+  labelled **Un**, as in UCSC's chrUn.
 - `--size`, `--dpi`, `--title`, `--no-scale`, `--no-chrom-plots`, `--raw`.
 - `--keep-mad-filter`: use the stored balancing weights as they are. By default,
   if those weights leave out bins, the figures are re-balanced in memory without
