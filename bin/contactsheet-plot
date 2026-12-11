@@ -310,70 +310,120 @@ def fit_fontsize(spans_top, along_top, spans_left, along_left, small, span_pts, 
     return max(3.0, f)
 
 
+def sequential(labels):
+    """True if the numeric labels, in genome order, are consecutive integers
+    (1, 2, 3, ...) and come before any other chromosome (X, Y, Z, W, ...)."""
+    seen_other = False
+    nums = []
+    for t in labels:
+        if t == "Un":
+            continue
+        if t.isdigit():
+            if seen_other:
+                return False
+            nums.append(int(t))
+        else:
+            seen_other = True
+    return len(nums) > 1 and nums == list(range(nums[0], nums[0] + len(nums)))
+
+
+def group_ranges(labels, spans, inline):
+    """Merge each run of two or more adjacent, consecutively numbered labels that
+    don't fit inline into one range label ("21–24") spanning the run. Returns
+    (labels, spans, number of sequences each label covers)."""
+    out_l, out_s, out_n = [], [], []
+    i = 0
+    while i < len(labels):
+        j = i
+        if not inline[i] and labels[i].isdigit():
+            while (j + 1 < len(labels) and not inline[j + 1] and labels[j + 1].isdigit()
+                   and int(labels[j + 1]) == int(labels[j]) + 1):
+                j += 1
+        if j > i:
+            out_l.append(f"{labels[i]}\u2013{labels[j]}")
+            out_s.append((spans[i][0], spans[j][1]))
+        else:
+            out_l.append(labels[i])
+            out_s.append(spans[i])
+        out_n.append(j - i + 1)
+        i = j + 1
+    return out_l, out_s, out_n
+
+
 def draw_labels(ax, fig, items, top, left, rotate_top, f, total, span_pts):
     """Sequence labels on the top and left axes. A label that fits inside its own
-    sequence is centred on it; the others (small chromosomes, unplaced sequence)
-    go in an outer row/column as callouts, joined by a leader line that runs
-    straight out from the sequence's midpoint past the inline labels, then bends
-    to the callout."""
+    sequence is centred on it. If chromosomes are numbered consecutively, a run of
+    small ones that don't fit is labelled as a range ("21–24") with a bracket over
+    the run. The rest (small chromosomes, unplaced sequence) go in an outer
+    row/column as callouts, joined by a leader line that runs straight out from
+    the sequence's midpoint past the inline labels, then bends to the callout.
+    Returns the number of callouts on (top, left)."""
     k = span_pts / total  # points per bp (axes are square)
-    spans = [(st * k, en * k) for st, en in items]
-    mids = [(st + en) / 2 for st, en in items]
-    ext_top = [text_extent(t) for t in top]
-    ext_left = [text_extent(t) for t in left]
-    along_top = [h if rotate_top else w for w, h in ext_top]
-    across_top = [w if rotate_top else 1.2 for w, h in ext_top]  # 1.2 em: line height
+    spans0 = [(st * k, en * k) for st, en in items]
     pad, lw = 0.3 * f, 0.6
-
-    def room_for(callouts):
-        # height of the zone where leaders bend: more when callouts move far from
-        # their sequence, so the leaders fan out instead of merging into a band
-        shift = max((abs(c - (spans[i][0] + spans[i][1]) / 2) for i, c in callouts.items()),
-                    default=0)
-        return min(4 * f, max(0.9 * f, 0.15 * shift))
+    br = max(0.15 * f, 1.5)  # height of a range's bracket, pt
     xt, yt = ax.get_xaxis_transform(), ax.get_yaxis_transform()  # (data, axes)
     to_frac = 1 / span_pts  # points -> axes fraction
+    line = dict(color="0.3", lw=lw, clip_on=False, solid_capstyle="butt")
+    counts = []
+    for side, labels in (("top", top), ("left", left)):
+        rotated = side == "top" and rotate_top
 
-    # top
-    inline, callouts, fits = label_layout(spans, along_top, f, span_pts)
-    row1 = max([across_top[i] * f for i in range(len(top)) if inline[i]], default=0)
-    kw = dict(fontsize=f, rotation=90 if rotate_top else 0, clip_on=False,
-              ha="center", va="bottom", rotation_mode="anchor" if rotate_top else "default")
-    if rotate_top:
-        kw.update(ha="left", va="center")
-    for i, t in enumerate(top):
-        if inline[i]:
-            ax.text(mids[i], 1 + pad * to_frac, t, transform=xt, **kw)
-    base2 = pad + row1 + room_for(callouts)
-    for i, c in callouts.items():
-        x = c / k
-        ax.text(x, 1 + base2 * to_frac, top[i], transform=xt, **kw)
-        ax.plot([mids[i], mids[i], x],
-                [1, 1 + (pad + row1 + 0.1 * f) * to_frac, 1 + (base2 + 0.05 * f) * to_frac],
-                transform=xt, color="0.3", lw=lw, clip_on=False, solid_capstyle="butt")
-    n_top = len(callouts)
-    if not fits:
-        print("  [warn] top callouts crowd at this font size", file=sys.stderr)
+        def along(t):
+            w, h = text_extent(t)
+            return h if (side == "left" or rotated) else w
+        spans = spans0
+        inline, callouts, fits = label_layout(spans, [along(t) for t in labels], f, span_pts)
+        n_cover = [1] * len(labels)
+        if sequential(labels):
+            labels, spans, n_cover = group_ranges(labels, spans, inline)
+            inline, callouts, fits = label_layout(spans, [along(t) for t in labels], f,
+                                                  span_pts)
+        mids = [(a + b) / 2 / k for a, b in spans]  # data units
+        if side == "top":
+            across = [(text_extent(t)[0] if rotated else 1.2) * f  # 1.2 em: line height
+                      for t in labels]
+        else:
+            across = [text_extent(t)[0] * f for t in labels]
+        band = max([across[i] for i in range(len(labels)) if inline[i]], default=0)
+        shift = max((abs(c - (spans[i][0] + spans[i][1]) / 2) for i, c in callouts.items()),
+                    default=0)
+        # leaders bend in this zone; wider when callouts move far from their
+        # sequence, so the leaders fan out instead of merging into a band
+        base2 = pad + band + min(4 * f, max(0.9 * f, 0.15 * shift))
 
-    # left (y runs downwards: axes fraction 1 - pos)
-    along_left = [h for w, h in ext_left]
-    inline, callouts, fits = label_layout(spans, along_left, f, span_pts)
-    col1 = max([ext_left[i][0] * f for i in range(len(left)) if inline[i]], default=0)
-    for i, t in enumerate(left):
-        if inline[i]:
-            ax.text(-pad * to_frac, mids[i], t, transform=yt, fontsize=f,
-                    ha="right", va="center", clip_on=False)
-    base2 = pad + col1 + room_for(callouts)
-    for i, c in callouts.items():
-        y = c / k
-        ax.text(-base2 * to_frac, y, left[i], transform=yt, fontsize=f,
-                ha="right", va="center", clip_on=False)
-        ax.plot([0, -(pad + col1 + 0.1 * f) * to_frac, -(base2 - 0.1 * f) * to_frac],
-                [mids[i], mids[i], y],
-                transform=yt, color="0.3", lw=lw, clip_on=False, solid_capstyle="butt")
-    if not fits:
-        print("  [warn] left callouts crowd at this font size", file=sys.stderr)
-    return n_top, len(callouts)
+        def put(pos, offset, t):  # pos along the axis (data), offset out from it (pt)
+            if side == "top":
+                kw = (dict(ha="left", va="center", rotation=90, rotation_mode="anchor")
+                      if rotated else dict(ha="center", va="bottom"))
+                ax.text(pos, 1 + offset * to_frac, t, transform=xt, fontsize=f,
+                        clip_on=False, **kw)
+            else:
+                ax.text(-offset * to_frac, pos, t, transform=yt, fontsize=f,
+                        ha="right", va="center", clip_on=False)
+
+        def path(along_data, out_pts):  # polyline: along the axis (data), out (pt)
+            if side == "top":
+                ax.plot(along_data, [1 + o * to_frac for o in out_pts], transform=xt, **line)
+            else:
+                ax.plot([-o * to_frac for o in out_pts], along_data, transform=yt, **line)
+
+        for i, t in enumerate(labels):
+            if n_cover[i] > 1:  # bracket over the run of chromosomes in a range
+                inset = 0.15 * f
+                a, b = spans[i][0] + inset, spans[i][1] - inset
+                path([a / k, a / k, b / k, b / k], [0, br, br, 0])
+            if inline[i]:
+                put(mids[i], pad + (br if n_cover[i] > 1 else 0), t)
+        for i, c in callouts.items():
+            put(c / k, base2, labels[i])
+            start = br if n_cover[i] > 1 else 0
+            end = base2 + (0.05 * f if side == "top" else -0.1 * f)
+            path([mids[i], mids[i], c / k], [start, pad + band + 0.1 * f, end])
+        if not fits:
+            print(f"  [warn] {side} callouts crowd at this font size", file=sys.stderr)
+        counts.append(len(callouts))
+    return tuple(counts)
 
 
 def colour_limits(mat, vmin_pct, vmax_pct):
