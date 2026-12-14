@@ -15,10 +15,20 @@ drawn but not labelled, or dropped entirely with --chroms-only. If no sequence
 is named like a chromosome, a warning is printed and sequences >= --min-size
 bp are labelled instead (with their full names). No metadata is needed.
 
+After INSDC submission, --insdc-fasta takes the FASTA of the submitted assembly
+from ENA or NCBI and labels the chromosomes with their accessions, read from the
+headers, without remapping the reads:
+  >ENA|OZ596658|OZ596658.1 Sarda sarda genome assembly, chromosome: 1
+  >OZ596658.1 Sarda sarda genome assembly, chromosome: 1
+A chromosome is matched to a sequence in the .mcool by its number (SUPER_1 is
+chromosome 1); other sequences by the name in the header (contig: scaffold_25).
+If the file has sequences, not only headers, their lengths are checked too.
+
 Example
   contactsheet-plot asm.mcool -o plots --formats png,pdf
 """
 import argparse
+import gzip
 import math
 import os
 import re
@@ -109,6 +119,11 @@ def parse_args():
     p.add_argument("--chrom-regex", default=CHROM_RE.pattern,
                    help="regex identifying chromosome names; group 1 = label, optional "
                         "group 2 = accession shown in parentheses [%(default)s]")
+    p.add_argument("--insdc-fasta", default=None, metavar="FASTA",
+                   help="FASTA (or just its headers; may be gzipped) of the assembly as "
+                        "submitted to ENA/NCBI: chromosomes are labelled with their "
+                        "accessions from the headers, so the reads need not be remapped "
+                        "to the new names")
     p.add_argument("--title", default=None, help="title for whole-genome maps")
     return p.parse_args()
 
@@ -468,6 +483,72 @@ def find_chromosomes(chromsizes, chrom_regex, min_size):
     return labels
 
 
+def read_insdc_headers(path):
+    """[(accession, kind, name, length or None)] from an ENA/NCBI FASTA, e.g.
+    '>ENA|OZ596658|OZ596658.1 Sarda sarda genome assembly, chromosome: 1' ->
+    ('OZ596658.1', 'chromosome', '1', ...). Lengths only if sequences are present."""
+    opener = gzip.open if path.endswith(".gz") else open
+    recs = []
+    with opener(path, "rt") as fh:
+        for line in fh:
+            if line.startswith(">"):
+                head = line[1:].strip()
+                acc = head.split()[0].split("|")[-1] if head else ""
+                m = re.search(r",\s*([^,:]+?)\s*:\s*(\S+)\s*$", head)
+                kind, name = (m.group(1).lower(), m.group(2)) if m else ("", "")
+                recs.append([acc, kind, name, None])
+            elif recs and line.strip():
+                recs[-1][3] = (recs[-1][3] or 0) + len(line.strip())
+    return [tuple(r) for r in recs]
+
+
+def insdc_labels(path, chromsizes, chrom_labels):
+    """Chromosome labels (number, accession) from the headers of the submitted
+    assembly. Chromosomes match by number, other sequences by name."""
+    recs = read_insdc_headers(path)
+    by_num = {}
+    for name, (num, acc) in chrom_labels.items():
+        by_num.setdefault(num, []).append(name)
+    labels = dict(chrom_labels)
+    matched, unmatched, bad_len = 0, [], []
+    for acc, kind, name, length in recs:
+        if kind.startswith("chromosome") or kind == "linkage group":
+            hits = by_num.get(name, [])
+            if len(hits) != 1:
+                unmatched.append(f"{acc} ({kind}: {name})")
+                continue
+            seq = hits[0]
+            labels[seq] = (name, acc)
+        elif name in chromsizes.index:
+            seq = name
+            if seq in labels:  # a chromosome named in the header (e.g. contig: SUPER_1)
+                labels[seq] = (labels[seq][0], acc)
+        else:
+            unmatched.append(f"{acc} ({kind}: {name})" if kind else acc)
+            continue
+        matched += 1
+        if length is not None and length != int(chromsizes[seq]):
+            bad_len.append(f"{seq} {int(chromsizes[seq]):,} bp vs {acc} {length:,} bp")
+    n_acc = sum(1 for n in chrom_labels if labels[n][1] and labels[n] != chrom_labels[n])
+    print(f"--insdc-fasta: {len(recs)} records, {matched} matched to the map; "
+          f"{n_acc} of {len(chrom_labels)} chromosomes labelled with accessions")
+    if unmatched:
+        print(f"  not in the map ({len(unmatched)}): " + ", ".join(unmatched[:5])
+              + (" ..." if len(unmatched) > 5 else ""))
+    missing = [n for n in chrom_labels if labels[n] == chrom_labels[n]]
+    if missing:
+        print(f"  [warn] chromosomes without an accession: {', '.join(missing)}",
+              file=sys.stderr)
+    if bad_len:
+        print(f"  [warn] length differs for {len(bad_len)} sequences, so the map may "
+              f"not match the submitted assembly: " + "; ".join(bad_len[:5]), file=sys.stderr)
+    elif all(r[3] is None for r in recs):
+        print("  (headers only: lengths not checked)")
+    else:
+        print("  lengths match")
+    return labels
+
+
 def axis_labels(label, style):
     """(top, left) tick labels for a (number, accession) pair."""
     num, acc = label
@@ -709,6 +790,10 @@ def main():
     print(f"resolutions in {args.mcool}: {', '.join(fmt_res(r) for r in resolutions)}")
     chrom_labels = find_chromosomes(open_cooler(args.mcool, resolutions[0]).chromsizes,
                                     args.chrom_regex, args.min_size)
+    if args.insdc_fasta:
+        chrom_labels = insdc_labels(args.insdc_fasta,
+                                    open_cooler(args.mcool, resolutions[0]).chromsizes,
+                                    chrom_labels)
     genome_maps(args, resolutions, formats, cmap, chrom_labels)
     if not args.no_chrom_plots:
         chrom_maps(args, resolutions, formats, cmap, chrom_labels)

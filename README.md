@@ -101,6 +101,14 @@ contactsheet-plot hic_maps/asm.mcool -o figs --chroms-only --formats pdf
 Useful options:
 
 - `--label-style split|combined|number|accession`. `combined` gives `1 (OZ212012.1)`.
+- `--insdc-fasta GCA_xxx.fasta`: after INSDC submission, label the chromosomes
+  with their accessions, without remapping the reads. Give it the FASTA of the
+  submitted assembly from ENA or NCBI (gzipped is fine; a file of just the
+  headers also works). Accessions are read from headers such as
+  `>ENA|OZ596658|OZ596658.1 ... chromosome: 1`. A chromosome is matched by its
+  number (`SUPER_1` is chromosome 1), other sequences by name (`contig:
+  scaffold_25`), and if sequences are present their lengths are checked. With
+  the default `--label-style split`, the accessions go down the left side.
 - `--cmap fall|higlass|juicebox` (default `fall`).
 - `--vmin-pct` / `--vmax-pct`: the colour-scale range as percentiles of non-zero
   pixels. The defaults are 5 (juicebox) or 50 (fall/higlass), and 99.5.
