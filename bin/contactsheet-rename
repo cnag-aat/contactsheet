@@ -8,13 +8,15 @@ Reads FASTA (plain or .gz, or '-' for stdin) and writes FASTA with renamed heade
   >ENA|OZ212015|OZ212015.1 ... chromosome: X            ->  >CHR_X_OZ212015.1
   >ENA|OZ212029|OZ212029.1 ... organelle: mitochondrion ->  >MT_OZ212029.1
   >... organelle: chloroplast / plastid                 ->  >Chloroplast_<acc.ver>
+  >... organelle: plastid:chloroplast                   ->  >Chloroplast_<acc.ver>
   >ENA|CBAAFG020000022|CBAAFG020000022.1 ... contig: scaffold_68
                                                         ->  >scaffold_68_CBAAFG020000022.1
   >OZ212012.1 ... chromosome 1  (NCBI style)            ->  >CHR_1_OZ212012.1
 
 Headers whose ID is not an accession (pre-publication names such as SUPER_1,
 scaffold_12, Chr_3) are left as the first word. Unlocalised/unplaced sequences
-are never named as chromosomes.
+are never named as chromosomes. Characters other than letters, digits, '.', '_'
+and '-' become '_' (a ':' would break region parsing in cooler and other tools).
 
   contactsheet-rename asm.fa.gz --map names.tsv > asm.renamed.fa
 """
@@ -28,6 +30,11 @@ ACC = re.compile(r"^[A-Z]{1,6}_?\d+(\.\d+)?$")
 
 def new_name(header):
     """header: text after '>' (no newline). Returns the new sequence name."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", _new_name(header))
+
+
+def _new_name(header):
+    """header: text after '>' (no newline). Returns the new sequence name."""
     parts = header.split(None, 1)
     ident = parts[0]
     desc = parts[1] if len(parts) > 1 else ""
@@ -38,7 +45,7 @@ def new_name(header):
 
     m = re.search(r"organelle:\s*(\S+)", d) or re.search(r"\b(mitochondri\w*|chloroplast|plastid|apicoplast)\b", d)
     if m:
-        org = m.group(1)
+        org = m.group(1).split(":")[-1]  # NCBI: "plastid:chloroplast"
         if org.startswith("mito"):
             return f"MT_{acc}"
         if org in ("chloroplast", "plastid"):
