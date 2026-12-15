@@ -19,9 +19,11 @@ assembly.fa.gz + Hi-C reads
 
 - **Readable sequence names.** ENA/NCBI headers are simplified while the
   assembly is decompressed: `CHR_1_OZ212012.1`, `MT_OZ212029.1`,
-  `Chloroplast_<acc>`, `scaffold_68_CBAAFG020000022.1`. Pre-publication names
-  (`SUPER_1`, `CHR_1`, `Chr_1`, `chr_1`) are kept as they are. An old → new
-  table is written to `<prefix>.names.tsv`.
+  `Chloroplast_<acc>` (also from NCBI's `plastid:chloroplast`),
+  `scaffold_68_CBAAFG020000022.1`. Pre-publication names (`SUPER_1`, `CHR_1`,
+  `Chr_1`, `chr_1`) are kept as they are. Characters other than letters,
+  digits, `.`, `_` and `-` become `_`, since a `:` is read as a region by
+  cooler and other tools. An old → new table is written to `<prefix>.names.tsv`.
 - **Chromosomes labelled, everything else not.** Chromosome numbers run along
   the top and accessions down the left (`--label-style split`, as in genome-note
   figures). Unplaced and unlocalised sequences are drawn but not labelled, or

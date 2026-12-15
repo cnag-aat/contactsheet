@@ -147,6 +147,12 @@ def available_resolutions(mcool):
     return sorted(res)
 
 
+def whole(clr, ch):
+    """Region for a whole sequence as a tuple: cooler parses a string region, so a
+    name with ':' in it (Plastid:chloroplast_OZ243379.1) would be read as chrom:start-end."""
+    return (ch, 0, int(clr.chromsizes[ch]))
+
+
 def open_cooler(mcool, res):
     uri = f"{mcool}::/resolutions/{res}"
     try:
@@ -215,7 +221,7 @@ def chrom_weights(clr, ch, raw, keep_mad_filter):
     than min_nnz non-zero cis pixels stay masked. The new weights are scaled to match
     the stored ones, so colour-bar values stay comparable between chromosomes.
     """
-    w = clr.bins().fetch(ch)["weight"].values
+    w = clr.bins().fetch(whole(clr, ch))["weight"].values
     nmask = int(np.isnan(w).sum())
     if keep_mad_filter or nmask == 0:
         return w
@@ -604,7 +610,7 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
               f"{'balanced' if balance else 'raw'})")
 
         # bin-index mapping: genome bins of kept sequences -> new contiguous index
-        ext = {c: clr.extent(c) for c in names}
+        ext = {c: clr.extent(whole(clr, c)) for c in names}
         sel = np.concatenate([np.arange(*ext[c]) for c in keep])
         newidx = np.full(clr.info["nbins"], -1, dtype=np.int64)
         newidx[sel] = np.arange(sel.size)
@@ -734,7 +740,15 @@ def genome_maps(args, resolutions, formats, cmap, chrom_labels):
             p = ax.get_position()
             cax.set_position([p.x1 + 0.015, p.y0, 0.022, 0.4 * p.height])
             cax.tick_params(labelsize=aux)
-            cax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+            if math.floor(math.log10(vmax)) - math.ceil(math.log10(vmin)) >= 1:
+                # two or more powers of ten in range: label only those
+                cax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+            else:
+                # less than two: also label 2x and 5x, so the bar has a scale
+                cax.yaxis.set_minor_locator(matplotlib.ticker.LogLocator(subs=(2, 5)))
+                cax.yaxis.set_minor_formatter(
+                    matplotlib.ticker.LogFormatterSciNotation(labelOnlyBase=False))
+                cax.tick_params(which="minor", labelsize=aux)
             cax.yaxis.label.set_size(aux)
         ax.annotate(f"{title}  —  {fmt_res(res)} bins", xy=(0, 0), xycoords="axes fraction",
                     xytext=(0, -caption_pad), textcoords="offset points",
@@ -754,7 +768,7 @@ def chrom_maps(args, resolutions, formats, cmap, chrom_labels):
         res = pick_resolution(resolutions, [L], args.chrom_max_bins)
         clr = open_cooler(args.mcool, res)
         balance = use_balance(clr, args.raw)
-        mat = clr.matrix(balance=False).fetch(ch).astype(np.float64)
+        mat = clr.matrix(balance=False).fetch(whole(clr, ch)).astype(np.float64)
         if balance:
             w = chrom_weights(clr, ch, mat, args.keep_mad_filter)
             mat = mat * w[:, None] * w[None, :]
